@@ -129,7 +129,7 @@ $metadata = [ordered]@{
     sourcePackageName=$package; packageName=$identity.modPackage; versionCode=$code; versionName=$version; unityVersion=$unity
     modVersion=$modVersion; sourceApkSha256=(Get-FileHash $Apk).Hash.ToLowerInvariant()
     signedApkSha256=(Get-FileHash $signed).Hash.ToLowerInvariant()
-    translationRepository='Berumic/MonsterMusumeTDChineseTranslation'; translationCommit="$translationCommit".Trim()
+    translationRepository='yu6096516-arch/momusu-zh'; translationCommit="$translationCommit".Trim()
     toolchainSha256=$config.sha256; sourceCommit="$sourceCommit".Trim()
     runId=$env:GITHUB_RUN_ID; generatedAt=[DateTime]::UtcNow.ToString('o')
 }

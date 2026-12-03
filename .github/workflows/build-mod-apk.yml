@@ -152,7 +152,7 @@ jobs:
       - name: Checkout current translations
         uses: actions/checkout@v4
         with:
-          repository: Berumic/MonsterMusumeTDChineseTranslation
+          repository: yu6096516-arch/momusu-zh
           ref: main
           path: work/translations
           persist-credentials: false

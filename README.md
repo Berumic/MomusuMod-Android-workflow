@@ -104,7 +104,7 @@ Run workflow 表单不支持上传文件，所以这里用 Release 附件作为 
 
 - 包名允许 `com.dmm.dmmgames.monmusutd` 和 `jp.co.dmm.fanzagames.monmusutdx`，继续检查 ARM64 IL2CPP 文件和 Unity 版本，不支持缺少资源的 split APK。允许包名不代表已经完成该版本的实机兼容验证。
 - 按上传 APK 生成安卓 Interop，再编译插件并运行回归检查。
-- 拉取 `Berumic/MonsterMusumeTDChineseTranslation` 的 main，校验翻译 manifest 的大小和 SHA256，记录实际提交号。
+- 拉取 `yu6096516-arch/momusu-zh` 的 main（`translations` 子目录），校验翻译 manifest 的大小和 SHA256，记录实际提交号。
 - 重建独立包名后，进行 16 KiB 对齐、固定密钥签名、签名验证、最终包名/版本/Provider 检查及 APK 部署文件逐项哈希校验。
 - Mod Release 只上传最终签名 APK。更新同一标签时，在 APK 上传成功后清理该 Release 原有辅助附件；不会清理其他版本、原版 APK Release 或 build-tools-v1。构建指纹和 APK SHA256 写入 Release 说明，供重复构建检查使用。完整构建产物（含 Mod 文件 ZIP、identity.json、build-info.json、SHA256SUMS.txt）仍保留在 Actions artifact 中供排错。私钥在 finally 和 always 步骤清理，不上传工作目录。
 - 发布先上传到草稿，成功后公开。更新已有 Release 时会暂时转为草稿；失败时从 Actions 下载产物，重新运行即可修复未完成草稿。

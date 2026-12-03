@@ -18,6 +18,6 @@
 
 0.1.118 修正安卓 TMP 描边、阴影变体和被裁剪 API 的调用。实际显示以设备测试为准。APK 更新刷新 DLL、升级未被用户修改的字体，保留个人配置和运行时翻译。
 
-文本更新源为 Berumic/MonsterMusumeTDChineseTranslation 的 main/translations；字体源为 main/assets/android，远端未发布时使用内置字体。在线字体更新需要将构建目录 Publish/assets/android 的字体及 manifest.json 一并发布到该路径。
+文本更新源为 yu6096516-arch/momusu-zh 的 main/translations；字体源仍为 Berumic/MonsterMusumeTDChineseTranslation 的 main/assets/android，远端未发布时使用内置字体。在线字体更新需要将构建目录 Publish/assets/android 的字体及 manifest.json 一并发布到该路径。
 
 完整 GitHub 构建方法见仓库根目录 README.md。

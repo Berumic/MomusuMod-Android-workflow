@@ -419,8 +419,9 @@ public static class DownloadRequestMonitor
         if (!IsInterestingDownloadUrl(url))
             return;
 
-        // Ignore the mod's own GitHub translation sync URLs if they ever pass through Unity.
-        if (url.Contains("githubusercontent.com/Berumic/MonsterMusumeTDChineseTranslation", StringComparison.OrdinalIgnoreCase))
+        // Ignore the mod's own GitHub translation and asset sync URLs if they ever pass through Unity.
+        if (url.Contains("githubusercontent.com/yu6096516-arch/momusu-zh", StringComparison.OrdinalIgnoreCase) ||
+            url.Contains("githubusercontent.com/Berumic/MonsterMusumeTDChineseTranslation", StringComparison.OrdinalIgnoreCase))
             return;
 
         if (_config != null &&

@@ -123,7 +123,7 @@ public sealed class ModConfig
         TranslationUpdateBaseUrl = config.Bind(
             "Translation.Update",
             "BaseUrl",
-            "https://raw.githubusercontent.com/Berumic/MonsterMusumeTDChineseTranslation/main/translations",
+            "https://raw.githubusercontent.com/yu6096516-arch/momusu-zh/main/translations",
             "翻译文件与 manifest.json 所在的远程基础地址");
         TranslationAssetUpdateBaseUrl = config.Bind(
             "Translation.Update",
