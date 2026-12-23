@@ -55,6 +55,10 @@ public sealed class TranslationManager
     private readonly HashSet<string> _knownNameTranslationValues = new(StringComparer.Ordinal);
     private readonly HashSet<string> _knownUiTextTranslationValues = new(StringComparer.Ordinal);
     private readonly HashSet<string> _knownSubSkillTranslationValues = new(StringComparer.Ordinal);
+    // Duplicate UI keys are common across generated tables. Aggregate the diagnostic
+    // instead of writing one warning per row during startup/reload.
+    private int _duplicateUiKeyCount;
+    private readonly List<string> _duplicateUiKeySamples = new(8);
     private readonly RuntimeTextCollector _runtimeTextCollector;
 
     // Immutable copy-on-write snapshot for background scenario loading.
@@ -148,6 +152,8 @@ public sealed class TranslationManager
         _knownNameTranslationValues.Clear();
         _knownUiTextTranslationValues.Clear();
         _knownSubSkillTranslationValues.Clear();
+        _duplicateUiKeyCount = 0;
+        _duplicateUiKeySamples.Clear();
 
         var language = _config.Language.Value;
 
@@ -212,6 +218,14 @@ public sealed class TranslationManager
                     }
                 }
             }
+        }
+        if (_duplicateUiKeyCount > 0)
+        {
+            var sample = _duplicateUiKeySamples.Count > 0
+                ? string.Join(" / ", _duplicateUiKeySamples)
+                : "-";
+            Core.Plugin.Log?.LogInfo(
+                $"UI 翻译表重复 key：已跳过 {_duplicateUiKeyCount} 条（保留先读取的条目，示例：{sample}）");
         }
         _uiSceneTemplates.Sort((left, right) => right.SourceLength.CompareTo(left.SourceLength));
         SortNumberTemplates(_uiNumberTemplates);
@@ -3072,7 +3086,11 @@ public sealed class TranslationManager
         if (_uiTexts.ContainsKey(rawKey))
         {
             if (allowOverwriteWarning && path != null)
-                Core.Plugin.Log?.LogWarning($"重复的 UI 翻译 key，保留先读取的条目: {rawKey} ({path})");
+            {
+                _duplicateUiKeyCount++;
+                if (_duplicateUiKeySamples.Count < 5)
+                    _duplicateUiKeySamples.Add(rawKey);
+            }
         }
         else
         {

@@ -7,7 +7,7 @@ using MonsterMusumeTDMod.Patches;
 using MonsterMusumeTDMod.Services;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(MonsterMusumeTDMod.Core.Plugin), "MonsterMusumeTDMod.Android", "0.1.136", "MonsterMusumeTDMod")]
+[assembly: MelonInfo(typeof(MonsterMusumeTDMod.Core.Plugin), "MonsterMusumeTDMod.Android", "0.1.137", "MonsterMusumeTDMod")]
 
 namespace MonsterMusumeTDMod.Core;
 
@@ -36,6 +36,11 @@ public sealed class Plugin : MelonMod
         Settings = new ModConfig(new ConfigFile(Path.Combine(AndroidPaths.ModDirectory, "config.json")));
         Settings.Save();
         Log.LogInfo($"UI face dilate: {Settings.UiTextFaceDilate.Value}; matching styles.json rules may override this value");
+        Log.LogInfo(
+            $"UI performance budget: enabled={Settings.EnableUiPendingBudget.Value}, " +
+            $"max={Settings.UiMaxProcessPerFrame.Value}/frame, " +
+            $"batch={Settings.UiMaxBatchMilliseconds.Value}ms, " +
+            $"underlayInterval={Settings.UiUnderlayIntervalFrames.Value}");
         TranslationUpdateController.ApplyPendingAssetUpdate(AndroidPaths.PluginPath);
         Translations = new TranslationManager(AndroidPaths.PluginPath, Settings);
         Translations.LoadStatic();

@@ -112,6 +112,9 @@ try
     Check(config.FontAssetPath.Value == "alimama-android", "Android font filename is distinct from PC");
     Check(config.TranslationAssetUpdateBaseUrl.Value.EndsWith("/assets/android"), "Android font update channel");
     Check(!config.EnableUiSnapshotHotkey.Value && !config.EnableSubSkillScanHotkey.Value, "Desktop diagnostics disabled by default");
+    Check(config.EnableUiPendingBudget.Value && config.UiMaxProcessPerFrame.Value == 6 &&
+          config.UiMaxBatchMilliseconds.Value == 15 && config.UiUnderlayIntervalFrames.Value == 3,
+        "Android UI performance budget keeps typed numeric settings");
     config.Language.Value = "zh_Hans";
     config.UiTextOutlineWidth.Value = 0.42f;
     config.UiTextFaceDilate.Value = 0.2f;

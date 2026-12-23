@@ -32,12 +32,12 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
     private readonly HashSet<int> _mappedDiagnosticIds = new();
     private readonly HashSet<int> _currentActiveTextIds = new();
     private readonly List<TMP_Text> _discoveryTexts = new();
+    private readonly List<(int Id, TMP_Text Text, int ReadyFrame, bool Activation)> _pendingSnapshot = new();
+    private readonly HashSet<int> _consumedPendingIds = new();
     private int _discoveryCursor;
     private bool _discoveryActive;
 
     private static readonly UiRefreshQueue<TMP_Text> PendingTextRefreshes = new();
-    private readonly List<int> _readyPendingIds = new();
-    private readonly List<TMP_Text> _pendingTextSnapshot = new();
     private static int _processingVersion = 1;
     private static bool _fastScanRequested;
     private static readonly HashSet<int> ApplyingTexts = new();
@@ -49,6 +49,10 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
     private int _pendingPeak;
     private double _maxRefreshMilliseconds;
     private double _maxDiscoveryMilliseconds;
+    private int _budgetFrame = -1;
+    private int _budgetUsed;
+    private long _budgetStartedTicks;
+    private int _lastUnderlaySyncFrame = -1;
 
     internal static bool IsApplying(object component) =>
         ApplyingTexts.Count > 0 &&
@@ -248,6 +252,11 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
         _discoveryActive = false;
         _processedStates.Clear();
         _observedValues.Clear();
+        _pendingSnapshot.Clear();
+        _consumedPendingIds.Clear();
+        _budgetFrame = -1;
+        _budgetUsed = 0;
+        _lastUnderlaySyncFrame = -1;
     }
 
     public void LateUpdate()
@@ -278,7 +287,7 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
             }
         }
 
-        UiStyleManager.SyncAllUnderlayLayers();
+        SyncUnderlayLayersIfDue();
     }
 
     private void DiscoverTexts()
@@ -337,6 +346,9 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
             if (!UiHierarchyClassifier.IsUnderUiCanvas(text) ||
                 IsProcessingStateCurrent(text, instanceId, currentText))
                 continue;
+
+            if (!TryConsumeUiBudget())
+                break;
 
             ProcessText(text, allowDiagnostics: false, scheduleRetry: true);
             RecordProcessingState(text);
@@ -457,7 +469,7 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
                 System.Diagnostics.Stopwatch.Frequency);
         }
 
-        UiStyleManager.SyncAllUnderlayLayers();
+        SyncUnderlayLayersIfDue();
 
         if (_lastRenderRetryFrame == Time.frameCount)
             return;
@@ -488,22 +500,32 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
         _expiredWatchIds.Clear();
         foreach (var pair in _watchedTransitionTexts)
         {
+            if (!TryConsumeUiBudget())
+                break;
+
             var instanceId = pair.Key;
             var text = pair.Value.Text;
             if (now > pair.Value.ExpireTime || text == null || text.gameObject == null)
             {
                 _expiredWatchIds.Add(instanceId);
+                ReleaseUiBudget();
                 continue;
             }
 
             if (!text.gameObject.activeInHierarchy ||
                 UiHierarchyClassifier.IsKnownInternalLayerId(instanceId) ||
                 !UiHierarchyClassifier.IsUnderUiCanvas(text))
+            {
+                ReleaseUiBudget();
                 continue;
+            }
 
             var currentText = text.text;
             if (IsProcessingStateCurrent(text, instanceId, currentText))
+            {
+                ReleaseUiBudget();
                 continue;
+            }
 
             var prevFontId = GetInstanceId(text.font);
             var prevMatId = GetInstanceId(text.fontSharedMaterial);
@@ -531,39 +553,59 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
             return;
 
         var currentFrame = Time.frameCount;
-        _readyPendingIds.Clear();
-        _pendingTextSnapshot.Clear();
+        _pendingSnapshot.Clear();
+        _consumedPendingIds.Clear();
         foreach (var entry in PendingTextRefreshes)
         {
             if (entry.Value.ReadyFrame > currentFrame)
                 continue;
-            _readyPendingIds.Add(entry.Key);
-            _pendingTextSnapshot.Add(entry.Value.Text);
+            var maxItems = RemainingUiBudget();
+            if (maxItems != int.MaxValue && maxItems <= 0)
+                break;
+            _pendingSnapshot.Add((entry.Key, entry.Value.Text, entry.Value.ReadyFrame, entry.Value.IsActivation));
+            if (maxItems != int.MaxValue && _pendingSnapshot.Count >= maxItems)
+                break;
         }
 
-        for (var i = 0; i < _readyPendingIds.Count; i++)
-            PendingTextRefreshes.Remove(_readyPendingIds[i]);
+        if (_pendingSnapshot.Count == 0)
+            return;
 
-        for (var i = 0; i < _pendingTextSnapshot.Count; i++)
+        for (var i = 0; i < _pendingSnapshot.Count; i++)
         {
-            var text = _pendingTextSnapshot[i];
+            if (!TryConsumeUiBudget())
+                break;
+
+            var pending = _pendingSnapshot[i];
+            var text = pending.Text;
+            PendingTextRefreshes.Remove(pending.Id);
+            _consumedPendingIds.Add(pending.Id);
             if (text == null || text.gameObject == null ||
                 !text.gameObject.activeInHierarchy)
+            {
+                ReleaseUiBudget();
                 continue;
+            }
 
             var instanceId = text.GetInstanceID();
             if (UiHierarchyClassifier.IsKnownInternalLayerId(instanceId))
+            {
+                ReleaseUiBudget();
                 continue;
+            }
 
             var currentText = text.text;
             if (string.IsNullOrEmpty(currentText))
+            {
+                ReleaseUiBudget();
                 continue;
+            }
 
             if (!Plugin.Translations.CanPossiblyNeedTranslation(currentText) &&
                 !Plugin.Translations.IsKnownTranslationValue(currentText) &&
                 !TmpFontInstaller.IsTrackedTranslatedComponent(instanceId))
             {
                 _unparentedRetryCounts.Remove(instanceId);
+                ReleaseUiBudget();
                 continue;
             }
 
@@ -581,12 +623,16 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
                 {
                     _unparentedRetryCounts.Remove(instanceId);
                 }
+                ReleaseUiBudget();
                 continue;
             }
             _unparentedRetryCounts.Remove(instanceId);
 
             if (IsProcessingStateCurrent(text, instanceId, currentText))
+            {
+                ReleaseUiBudget();
                 continue;
+            }
 
             var prevFontId = GetInstanceId(text.font);
             var prevMatId = GetInstanceId(text.fontSharedMaterial);
@@ -602,7 +648,81 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
                 text.UpdateMeshPadding();
                 text.SetAllDirty();
             }
+
         }
+
+        // If the time cap stopped before the selected batch was consumed, put the
+        // untouched entries back with their original frame so the next frame can continue.
+        for (var i = 0; i < _pendingSnapshot.Count; i++)
+        {
+            var pending = _pendingSnapshot[i];
+            if (!_consumedPendingIds.Contains(pending.Id) && !PendingTextRefreshes.Contains(pending.Id))
+                PendingTextRefreshes.Enqueue(pending.Id, pending.Text, pending.ReadyFrame, pending.Activation);
+        }
+    }
+
+    private void EnsureUiBudgetFrame()
+    {
+        var frame = Time.frameCount;
+        if (_budgetFrame == frame)
+            return;
+
+        _budgetFrame = frame;
+        _budgetUsed = 0;
+        _budgetStartedTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+    }
+
+    private int RemainingUiBudget()
+    {
+        EnsureUiBudgetFrame();
+        if (Plugin.Settings?.EnableUiPendingBudget.Value != true)
+            return int.MaxValue;
+
+        var max = Plugin.Settings.UiMaxProcessPerFrame.Value;
+        return max <= 0 ? int.MaxValue : Math.Max(0, max - _budgetUsed);
+    }
+
+    private bool TryConsumeUiBudget()
+    {
+        EnsureUiBudgetFrame();
+        if (Plugin.Settings?.EnableUiPendingBudget.Value != true)
+            return true;
+
+        if (RemainingUiBudget() <= 0)
+            return false;
+
+        var maxMilliseconds = Plugin.Settings.UiMaxBatchMilliseconds.Value;
+        if (maxMilliseconds > 0 &&
+            (System.Diagnostics.Stopwatch.GetTimestamp() - _budgetStartedTicks) * 1000.0 /
+                System.Diagnostics.Stopwatch.Frequency >= maxMilliseconds)
+            return false;
+
+        _budgetUsed++;
+        return true;
+    }
+
+    private void ReleaseUiBudget()
+    {
+        if (_budgetUsed > 0)
+            _budgetUsed--;
+    }
+
+    private void SyncUnderlayLayersIfDue()
+    {
+        if (Plugin.Settings?.EnableUiUnderlayThrottle.Value != true)
+        {
+            UiStyleManager.SyncAllUnderlayLayers();
+            return;
+        }
+
+        var interval = Math.Max(1, Plugin.Settings.UiUnderlayIntervalFrames.Value);
+        var frame = Time.frameCount;
+        if (frame == _lastUnderlaySyncFrame ||
+            (_lastUnderlaySyncFrame >= 0 && frame - _lastUnderlaySyncFrame < interval))
+            return;
+
+        _lastUnderlaySyncFrame = frame;
+        UiStyleManager.SyncAllUnderlayLayers();
     }
 
     private bool IsProcessingStateCurrent(TMP_Text text, int instanceId, string currentText = null)

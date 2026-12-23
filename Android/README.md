@@ -1,4 +1,6 @@
-# MonsterMusumeTD Android Mod 0.1.136
+# MonsterMusumeTD Android Mod 0.1.137
+
+0.1.137 移植 PC R4 的流畅性调度方案到安卓主插件：待翻译 UI 队列按每帧数量和 15ms 预算分批处理，人物详情页不再在同一帧集中处理几百条文本；描边 underlay 全量同步默认每 3 帧执行。所有逻辑内置在 Android DLL，不再依赖额外性能补丁 DLL。可在 `Performance` 配置中调节 `UiMaxProcessPerFrame`、`UiMaxBatchMilliseconds` 和 `UiUnderlayIntervalFrames`。
 
 0.1.136 同步 PC 版重构后的公共实现：使用两代翻译结果缓存、UI 层级分类缓存和合并刷新队列，减少滚动列表与页面切换时的重复路径扫描；统一字体材质/描边层管理，并修正翻译重载时剧情快照沿用旧数据的问题。安卓更新请求固定使用系统代理，不读取或覆盖设备的代理地址；下载支持校验、断点续传和下次启动安装字体。
 

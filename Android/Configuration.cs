@@ -34,7 +34,7 @@ public sealed class ConfigFile
             defaultValue = (T)(object)"alimama-android";
         if (name == "Translation.Update.AssetBaseUrl")
             defaultValue = (T)(object)"https://raw.githubusercontent.com/Berumic/MonsterMusumeTDChineseTranslation/main/assets/android";
-        if (name.StartsWith("Debug.", StringComparison.Ordinal))
+        if (name.StartsWith("Debug.", StringComparison.Ordinal) && typeof(T) == typeof(bool))
             defaultValue = (T)(object)false;
         var entry = new ConfigEntry<T>(defaultValue);
         _readers[name] = value => entry.Value = value.Deserialize<T>();

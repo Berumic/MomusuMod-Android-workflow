@@ -16,6 +16,11 @@ public sealed class ModConfig
     public ConfigEntry<bool> TranslateUiTexts { get; }
     public ConfigEntry<bool> EnableUiSnapshotHotkey { get; }
     public ConfigEntry<bool> EnableUiPerformanceLog { get; }
+    public ConfigEntry<bool> EnableUiPendingBudget { get; }
+    public ConfigEntry<int> UiMaxProcessPerFrame { get; }
+    public ConfigEntry<int> UiMaxBatchMilliseconds { get; }
+    public ConfigEntry<bool> EnableUiUnderlayThrottle { get; }
+    public ConfigEntry<int> UiUnderlayIntervalFrames { get; }
     public ConfigEntry<bool> EnableSubSkillScanHotkey { get; }
     public ConfigEntry<bool> EnableDownloadMonitor { get; }
     public ConfigEntry<bool> DownloadMonitorOnlyBundles { get; }
@@ -43,6 +48,35 @@ public sealed class ModConfig
         _config = config;
         EnableUiPerformanceLog = config.Bind("Debug", "EnableUiPerformanceLog", false,
             "每5秒记录UI刷新请求、合并数量和处理耗时，用于排查切页卡顿");
+        EnableUiPendingBudget = config.Bind(
+            "Performance",
+            "EnableUiPendingBudget",
+            true,
+            "限制每帧处理的待翻译文本数量和耗时，避免人物详情页切换时整帧冻结");
+        UiMaxProcessPerFrame = config.Bind(
+            "Performance",
+            "UiMaxProcessPerFrame",
+            6,
+            "每帧最多处理多少个待翻译文本；4 更顺，6 平衡，0 表示不限制数量");
+        UiMaxBatchMilliseconds = config.Bind(
+            "Performance",
+            "UiMaxBatchMilliseconds",
+#if ANDROID
+            15,
+#else
+            20,
+#endif
+            "单帧 UI 翻译批次的毫秒上限，超过后把剩余项目留到下一帧");
+        EnableUiUnderlayThrottle = config.Bind(
+            "Performance",
+            "EnableUiUnderlayThrottle",
+            true,
+            "降低描边 underlay 的全量同步频率，减少翻页时的重复材质更新");
+        UiUnderlayIntervalFrames = config.Bind(
+            "Performance",
+            "UiUnderlayIntervalFrames",
+            3,
+            "描边 underlay 全量同步的帧间隔；1 表示每帧同步");
         EnableDownloadMonitor = config.Bind(
             "Debug",
             "EnableDownloadMonitor",
