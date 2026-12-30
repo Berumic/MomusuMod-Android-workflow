@@ -20,7 +20,7 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
     private const float TransitionWatchDurationSeconds = 0.35f;
     private const int DiscoveryFastCheckBudget = 64;
     private const int DiscoveryProcessBudget = 16;
-    private const int MaxUnparentedRetries = 30;
+    private const int MaxUnparentedRetries = 4;
 
     private static UiCanvasTranslationScanner _instance;
     private readonly Dictionary<int, string> _observedValues = new(1024);
@@ -63,9 +63,7 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
     internal static bool IsApplyingId(int instanceId) =>
         ApplyingTexts.Count > 0 && ApplyingTexts.Contains(instanceId);
 
-    private int _lastRenderRetryFrame = -1;
     private float _nextInstancePruneTime = 30f;
-    private Canvas.WillRenderCanvases _willRenderCanvasesHandler;
 
     public UiCanvasTranslationScanner(IntPtr pointer)
         : base(pointer)
@@ -189,7 +187,7 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
 
     internal static void QueueActivationRefreshById(int instanceId, TMP_Text text)
     {
-        if (instanceId == 0 || ReferenceEquals(text, null) || ApplyingTexts.Contains(instanceId))
+        if (instanceId == 0 || text == null || ApplyingTexts.Contains(instanceId))
             return;
 
         _instance?._unparentedRetryCounts.Remove(instanceId);
@@ -233,18 +231,12 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
     {
         _instance = this;
         _fastScanRequested = true;
-        _willRenderCanvasesHandler = DelegateSupport.ConvertDelegate<Canvas.WillRenderCanvases>(
-            new Action(RetryMappedTextsBeforeRender));
-        Canvas.add_willRenderCanvases(_willRenderCanvasesHandler);
     }
 
     public void OnDisable()
     {
         if (_instance == this)
             _instance = null;
-        if (_willRenderCanvasesHandler != null)
-            Canvas.remove_willRenderCanvases(_willRenderCanvasesHandler);
-        _willRenderCanvasesHandler = null;
         PendingTextRefreshes.Clear();
         _watchedTransitionTexts.Clear();
         _unparentedRetryCounts.Clear();
@@ -261,33 +253,59 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
 
     public void LateUpdate()
     {
-        if (Plugin.Settings?.Enabled.Value == true && Plugin.Translations != null)
+        try
         {
-            if (PendingTextRefreshes.Count > 0 || _watchedTransitionTexts.Count > 0)
+            if (Plugin.Settings?.Enabled.Value == true && Plugin.Translations != null)
             {
-                var refreshStarted = System.Diagnostics.Stopwatch.GetTimestamp();
-                _pendingPeak = Math.Max(_pendingPeak, PendingTextRefreshes.Count);
-                RefreshPendingTexts(inWillRenderCanvases: false);
-                RefreshWatchedTransitions(inWillRenderCanvases: false);
-                _maxRefreshMilliseconds = Math.Max(_maxRefreshMilliseconds,
-                    (System.Diagnostics.Stopwatch.GetTimestamp() - refreshStarted) * 1000.0 /
-                    System.Diagnostics.Stopwatch.Frequency);
+                if (PendingTextRefreshes.Count > 0 || _watchedTransitionTexts.Count > 0)
+                {
+                    var refreshStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+                    _pendingPeak = Math.Max(_pendingPeak, PendingTextRefreshes.Count);
+                    RefreshPendingTexts(inWillRenderCanvases: false);
+                    RefreshWatchedTransitions(inWillRenderCanvases: false);
+                    _maxRefreshMilliseconds = Math.Max(_maxRefreshMilliseconds,
+                        (System.Diagnostics.Stopwatch.GetTimestamp() - refreshStarted) * 1000.0 /
+                        System.Diagnostics.Stopwatch.Frequency);
+                }
             }
-        }
 
-        if (_fastScanRequested || _discoveryActive)
+            if (_fastScanRequested || _discoveryActive)
+            {
+                var started = System.Diagnostics.Stopwatch.GetTimestamp();
+                try { DiscoverTexts(); }
+                finally
+                {
+                    _maxDiscoveryMilliseconds = Math.Max(_maxDiscoveryMilliseconds,
+                        (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0 /
+                        System.Diagnostics.Stopwatch.Frequency);
+                }
+            }
+
+            SyncUnderlayLayersIfDue();
+            FlushPerformanceMetricsIfDue();
+        }
+        catch (Exception ex)
         {
-            var started = System.Diagnostics.Stopwatch.GetTimestamp();
-            try { DiscoverTexts(); }
-            finally
-            {
-                _maxDiscoveryMilliseconds = Math.Max(_maxDiscoveryMilliseconds,
-                    (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0 /
-                    System.Diagnostics.Stopwatch.Frequency);
-            }
+            Plugin.Log?.LogWarning($"UiCanvasTranslationScanner.LateUpdate error: {ex.Message}");
         }
+    }
 
-        SyncUnderlayLayersIfDue();
+    private void FlushPerformanceMetricsIfDue()
+    {
+        if (Time.unscaledTime < _nextMetricsTime)
+            return;
+
+        _nextMetricsTime = Time.unscaledTime + 5f;
+        if (Plugin.Settings?.EnableUiPerformanceLog.Value == true && _queuedRequests > 0)
+            Plugin.Log?.LogInfo($"UI work (5s): requests={_queuedRequests}, merged={_mergedRequests}, " +
+                $"processed={_processedCount}, processingMs={_processingMilliseconds:F2}, " +
+                $"peakRefreshMs={_maxRefreshMilliseconds:F2}, peakDiscoveryMs={_maxDiscoveryMilliseconds:F2}, " +
+                $"peakQueue={_pendingPeak}");
+        _queuedRequests = _mergedRequests = _processedCount = 0;
+        _processingMilliseconds = 0;
+        _maxRefreshMilliseconds = 0;
+        _maxDiscoveryMilliseconds = 0;
+        _pendingPeak = 0;
     }
 
     private void DiscoverTexts()
@@ -452,45 +470,6 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
         return false;
     }
 
-    private void RetryMappedTextsBeforeRender()
-    {
-        if (Plugin.Settings?.Enabled.Value != true ||
-            Plugin.Translations == null)
-            return;
-
-        if (PendingTextRefreshes.Count > 0 || _watchedTransitionTexts.Count > 0)
-        {
-            var refreshStarted = System.Diagnostics.Stopwatch.GetTimestamp();
-            _pendingPeak = Math.Max(_pendingPeak, PendingTextRefreshes.Count);
-            RefreshPendingTexts(inWillRenderCanvases: true);
-            RefreshWatchedTransitions(inWillRenderCanvases: true);
-            _maxRefreshMilliseconds = Math.Max(_maxRefreshMilliseconds,
-                (System.Diagnostics.Stopwatch.GetTimestamp() - refreshStarted) * 1000.0 /
-                System.Diagnostics.Stopwatch.Frequency);
-        }
-
-        SyncUnderlayLayersIfDue();
-
-        if (_lastRenderRetryFrame == Time.frameCount)
-            return;
-        _lastRenderRetryFrame = Time.frameCount;
-
-        if (Time.unscaledTime >= _nextMetricsTime)
-        {
-            _nextMetricsTime = Time.unscaledTime + 5f;
-            if (Plugin.Settings.EnableUiPerformanceLog.Value && _queuedRequests > 0)
-                Plugin.Log?.LogInfo($"UI work (5s): requests={_queuedRequests}, merged={_mergedRequests}, " +
-                    $"processed={_processedCount}, processingMs={_processingMilliseconds:F2}, " +
-                    $"peakRefreshMs={_maxRefreshMilliseconds:F2}, peakDiscoveryMs={_maxDiscoveryMilliseconds:F2}, " +
-                    $"peakQueue={_pendingPeak}");
-            _queuedRequests = _mergedRequests = _processedCount = 0;
-            _processingMilliseconds = 0;
-            _maxRefreshMilliseconds = 0;
-            _maxDiscoveryMilliseconds = 0;
-            _pendingPeak = 0;
-        }
-    }
-
     private void RefreshWatchedTransitions(bool inWillRenderCanvases)
     {
         if (_watchedTransitionTexts.Count == 0)
@@ -609,15 +588,23 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
                 continue;
             }
 
-            if (!UiHierarchyClassifier.IsUnderUiCanvas(text))
+            var flags = UiHierarchyClassifier.GetFlags(text);
+            if ((flags & UiPathFlags.UnderUiCanvas) == 0)
             {
-                UiHierarchyClassifier.InvalidateTransform(text.transform);
+                // Already mounted under a non-UICanvas root (e.g. Battle Canvas / AdvEngine):
+                // drop immediately instead of invalidating caches and retrying 30 times.
+                if ((flags & UiPathFlags.HasCanvasAncestor) != 0)
+                {
+                    _unparentedRetryCounts.Remove(instanceId);
+                    ReleaseUiBudget();
+                    continue;
+                }
+
                 var retries = _unparentedRetryCounts.TryGetValue(instanceId, out var count) ? count + 1 : 1;
                 if (retries <= MaxUnparentedRetries)
                 {
                     _unparentedRetryCounts[instanceId] = retries;
-                    var delay = retries <= 4 ? 1 : 2;
-                    PendingTextRefreshes.Enqueue(instanceId, text, currentFrame + delay, activation: true);
+                    PendingTextRefreshes.Enqueue(instanceId, text, currentFrame + 1, activation: true);
                 }
                 else
                 {

@@ -436,7 +436,7 @@ internal static class UiStyleManager
         TMP_FontAsset alimamaFont,
         bool isTranslated)
     {
-        if (text?.transform == null)
+        if (text == null || text.gameObject == null || text.transform == null)
             return false;
 
         var instanceId = text.GetInstanceID();
@@ -617,7 +617,9 @@ internal static class UiStyleManager
             changed = true;
         }
 
-        if (useUnderlay)
+        var useSiblingUnderlay = useUnderlay &&
+            Core.Plugin.Settings?.EnableSiblingUnderlayLayer.Value == true;
+        if (useSiblingUnderlay)
         {
             ScheduleUnderlayLayer(
                 text,
@@ -1333,17 +1335,29 @@ internal static class UiStyleManager
             selectable.gameObject == null)
             return;
 
-        var texts = GetOrCollectSelectableTexts(selectable);
-        if (texts == null || texts.Length == 0)
+        // Skip battle / non-UICanvas selectables in O(1) so clicking unit cards,
+        // skills, or HUD controls during battle never scans child TMP_Text arrays.
+        if (!UiHierarchyClassifier.IsUnderUiCanvas(selectable))
             return;
 
-        for (var i = 0; i < texts.Length; i++)
+        try
         {
-            var text = texts[i];
-            if (text != null)
-                MarkUnderlayDirty(text.GetInstanceID());
+            var texts = GetOrCollectSelectableTexts(selectable);
+            if (texts == null || texts.Length == 0)
+                return;
+
+            for (var i = 0; i < texts.Length; i++)
+            {
+                var text = texts[i];
+                if (text != null)
+                    MarkUnderlayDirty(text.GetInstanceID());
+            }
+            MonsterMusumeTDMod.Patches.UiCanvasTranslationScanner.NotifySelectableTransition(texts);
         }
-        MonsterMusumeTDMod.Patches.UiCanvasTranslationScanner.NotifySelectableTransition(texts);
+        catch
+        {
+            // Ignore teardown race during scene/window destruction.
+        }
     }
 
     private static TMP_Text[] GetOrCollectSelectableTexts(Selectable selectable)
@@ -1470,7 +1484,8 @@ internal static class UiStyleManager
 
             if (state.Dirty)
             {
-                SyncUnderlayState(state, force: false);
+                try { SyncUnderlayState(state, force: false); }
+                catch { UnderlayCleanupBuffer.Add(entry.Key); }
             }
             else if (isNewFrame)
             {
@@ -1486,7 +1501,8 @@ internal static class UiStyleManager
                 if (_underlayPollCursor >= UnderlayStateSnapshot.Count)
                     _underlayPollCursor = 0;
                 var state = UnderlayStateSnapshot[_underlayPollCursor++];
-                SyncUnderlayState(state, force: false);
+                try { SyncUnderlayState(state, force: false); }
+                catch { }
             }
         }
 

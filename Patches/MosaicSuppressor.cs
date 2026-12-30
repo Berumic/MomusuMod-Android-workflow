@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using HarmonyLib;
 using MonsterMusumeTDMod.Services;
 using UnityEngine;
 
@@ -7,10 +8,12 @@ namespace MonsterMusumeTDMod.Patches;
 
 public sealed class MosaicSuppressor : MonoBehaviour
 {
-    private const float ActiveScanIntervalSeconds = 0.5f;
-    private const float IdleScanIntervalSeconds = 1.5f;
+    private const float ActivePruneIntervalSeconds = 0.5f;
+    private const float FallbackScanIntervalSeconds = 2.0f;
 
     private static MosaicSuppressor _instance;
+    private static bool _hooksInstalled;
+    private static readonly List<SpineMosaic> PendingHookedMosaics = new();
 
     private float _nextScanTime;
     private int _lastRenderFrame = -1;
@@ -29,22 +32,149 @@ public sealed class MosaicSuppressor : MonoBehaviour
     {
     }
 
+    public static void InstallHooks(HarmonyLib.Harmony harmony)
+    {
+        if (harmony == null || _hooksInstalled)
+            return;
+
+        var patched = 0;
+        try
+        {
+            var mosaicType = typeof(SpineMosaic);
+            var postfix = new HarmonyMethod(typeof(MosaicSuppressor), nameof(OnSpineMosaicMethod));
+            foreach (var name in new[] { "Start", "SetCustomSlotMaterial", "SetMosaicScale", "SetMosaicLayer" })
+            {
+                foreach (var method in AccessTools.GetDeclaredMethods(mosaicType))
+                {
+                    if (!string.Equals(method.Name, name, StringComparison.Ordinal))
+                        continue;
+                    try
+                    {
+                        harmony.Patch(method, postfix: postfix);
+                        patched++;
+                    }
+                    catch (Exception ex)
+                    {
+                        Core.Plugin.Log?.LogDebug($"Skip SpineMosaic.{method.Name}: {ex.Message}");
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Core.Plugin.Log?.LogWarning($"SpineMosaic hook install failed: {ex.Message}");
+        }
+
+        _hooksInstalled = patched > 0;
+        if (_hooksInstalled)
+            Core.Plugin.Log?.LogInfo($"Installed {patched} event-driven SpineMosaic hook(s)");
+    }
+
+    private static void OnSpineMosaicMethod(SpineMosaic __instance)
+    {
+        try
+        {
+            if (__instance == null)
+                return;
+            var inst = _instance;
+            if (inst != null)
+            {
+                inst.RegisterMosaic(__instance);
+            }
+            else
+            {
+                PendingHookedMosaics.Add(__instance);
+            }
+        }
+        catch
+        {
+            // Ignore lifecycle race during Spine teardown.
+        }
+    }
+
+    private void RegisterMosaic(SpineMosaic mosaic)
+    {
+        if (mosaic == null || mosaic.gameObject == null || !mosaic.gameObject.activeInHierarchy)
+            return;
+
+        var instanceId = mosaic.GetInstanceID();
+        _activeSpineMosaics[instanceId] = mosaic;
+        var objectPath = UiHierarchyClassifier.GetHierarchyPath(mosaic.transform);
+        if (objectPath.Contains("/layer_R18/", StringComparison.OrdinalIgnoreCase) ||
+            objectPath.Contains("/r18_scenes/", StringComparison.OrdinalIgnoreCase))
+        {
+            _hasActiveR18Character = true;
+        }
+
+        if (_detectedSpineMosaics.Add(instanceId))
+        {
+            Core.Plugin.Log?.LogInfo(
+                $"Detected SpineMosaic on {objectPath} " +
+                $"(children: {mosaic.transform.childCount})");
+        }
+    }
+
+    private void PruneActiveMosaics()
+    {
+        if (_activeSpineMosaics.Count == 0)
+        {
+            _hasActiveR18Character = false;
+            return;
+        }
+
+        var foundR18 = false;
+        _removedSpineMosaicIds.Clear();
+        foreach (var pair in _activeSpineMosaics)
+        {
+            var mosaic = pair.Value;
+            if (mosaic == null || mosaic.gameObject == null || !mosaic.gameObject.activeInHierarchy)
+            {
+                _removedSpineMosaicIds.Add(pair.Key);
+                continue;
+            }
+            if (!foundR18)
+            {
+                var path = UiHierarchyClassifier.GetHierarchyPath(mosaic.transform);
+                if (path.Contains("/layer_R18/", StringComparison.OrdinalIgnoreCase) ||
+                    path.Contains("/r18_scenes/", StringComparison.OrdinalIgnoreCase))
+                {
+                    foundR18 = true;
+                }
+            }
+        }
+
+        for (var i = 0; i < _removedSpineMosaicIds.Count; i++)
+        {
+            var id = _removedSpineMosaicIds[i];
+            _activeSpineMosaics.Remove(id);
+            _cachedRenderers.Remove(id);
+        }
+        _hasActiveR18Character = foundR18;
+    }
+
     public static bool HasActiveR18Character()
     {
         if (_instance != null)
         {
+            if (_hooksInstalled)
+            {
+                if (_instance._activeSpineMosaics.Count > 0 && Time.unscaledTime >= _instance._nextScanTime)
+                {
+                    _instance.PruneActiveMosaics();
+                    _instance._nextScanTime = Time.unscaledTime + ActivePruneIntervalSeconds;
+                }
+                return _instance._hasActiveR18Character;
+            }
+
             if (Time.unscaledTime >= _instance._nextScanTime)
             {
                 _instance.ApplyToLoadedSpineMosaics();
-                var interval = _instance._activeSpineMosaics.Count > 0
-                    ? ActiveScanIntervalSeconds
-                    : IdleScanIntervalSeconds;
-                _instance._nextScanTime = Time.unscaledTime + interval;
+                _instance._nextScanTime = Time.unscaledTime + FallbackScanIntervalSeconds;
             }
             return _instance._hasActiveR18Character;
         }
 
-        return ScanForActiveR18CharacterFallback();
+        return _hooksInstalled ? false : ScanForActiveR18CharacterFallback();
     }
 
     public void Awake()
@@ -53,6 +183,12 @@ public sealed class MosaicSuppressor : MonoBehaviour
         _preRenderCallback = (Camera.CameraCallback)(Action<Camera>)ApplyTransparentOverlaysBeforeRender;
         _nextScanTime = Time.unscaledTime + 1.2f;
         Camera.onPreRender += _preRenderCallback;
+        if (PendingHookedMosaics.Count > 0)
+        {
+            for (var i = 0; i < PendingHookedMosaics.Count; i++)
+                RegisterMosaic(PendingHookedMosaics[i]);
+            PendingHookedMosaics.Clear();
+        }
     }
 
     public void OnDestroy()
@@ -81,11 +217,29 @@ public sealed class MosaicSuppressor : MonoBehaviour
         if (Time.unscaledTime < _nextScanTime)
             return;
 
+        if (_hooksInstalled)
+        {
+            PruneActiveMosaics();
+            // Only fall back to full object scan if an R18 story is explicitly active
+            // and no SpineMosaic was captured by the Harmony hook.
+            var scenarioId = ScenarioContext.CurrentId;
+            if (_activeSpineMosaics.Count == 0 &&
+                !string.IsNullOrEmpty(scenarioId) &&
+                scenarioId.EndsWith("_r18", StringComparison.OrdinalIgnoreCase))
+            {
+                ApplyToLoadedSpineMosaics();
+                _nextScanTime = Time.unscaledTime + FallbackScanIntervalSeconds;
+                return;
+            }
+
+            _nextScanTime = Time.unscaledTime +
+                (_activeSpineMosaics.Count > 0 ? ActivePruneIntervalSeconds : FallbackScanIntervalSeconds);
+            return;
+        }
+
         ApplyToLoadedSpineMosaics();
-        var interval = _activeSpineMosaics.Count > 0
-            ? ActiveScanIntervalSeconds
-            : IdleScanIntervalSeconds;
-        _nextScanTime = Time.unscaledTime + interval;
+        _nextScanTime = Time.unscaledTime +
+            (_activeSpineMosaics.Count > 0 ? ActivePruneIntervalSeconds : FallbackScanIntervalSeconds);
     }
 
     // SpineMosaic initializes from native Unity callbacks, which do not reliably reach Harmony on this IL2CPP build.

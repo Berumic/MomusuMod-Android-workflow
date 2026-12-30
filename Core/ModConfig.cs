@@ -32,6 +32,7 @@ public sealed class ModConfig
     public ConfigEntry<bool> EnableR18WhiteTextOutline { get; }
     public ConfigEntry<bool> EnableR18ButtonTextOutline { get; }
     public ConfigEntry<bool> InheritGameFontStyle { get; }
+    public ConfigEntry<bool> EnableSiblingUnderlayLayer { get; }
     public ConfigEntry<float> UiTextOutlineWidth { get; }
     public ConfigEntry<float> UiTextFaceDilate { get; }
     public ConfigEntry<bool> EnableTranslationAutoUpdate { get; }
@@ -134,6 +135,15 @@ public sealed class ModConfig
             "InheritGameFontStyle",
             true,
             "让汉化文本自动沿用游戏原版 TMP 材质的描边开关、描边颜色/粗细、字重与投影样式（styles.json 规则仍可覆盖）");
+        EnableSiblingUnderlayLayer = config.Bind(
+            "Translation.UIAppearance",
+            "EnableSiblingUnderlayLayer",
+#if ANDROID
+            false,
+#else
+            true,
+#endif
+            "是否为带投影的文本额外创建兄弟 __MMTDUnderlay 节点；安卓端默认关闭，改用 TMP 原生 UNDERLAY_ON 材质属性，避免改变父容器子物体数量导致特殊界面闪退或战斗卡顿");
         UiTextOutlineWidth = config.Bind(
             "Translation.UIAppearance",
             "UiTextOutlineWidth",

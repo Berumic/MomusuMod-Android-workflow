@@ -290,8 +290,11 @@ public static class UiHierarchyClassifier
         if (transform == null)
             return false;
 
-        var isUnderUiCanvas = (cached.Flags & UiPathFlags.UnderUiCanvas) != 0;
-        if (!isUnderUiCanvas && cached.ValidatedFrame != Time.frameCount)
+        // Objects already mounted under any Canvas/AdvEngine (including Battle Canvas or UICanvas)
+        // keep their cached path across frames until a parent actually changes.
+        // Only genuinely detached staging prefabs revalidate on a new frame.
+        var hasStableCanvasRoot = (cached.Flags & (UiPathFlags.UnderUiCanvas | UiPathFlags.HasCanvasAncestor)) != 0;
+        if (!hasStableCanvasRoot && cached.ValidatedFrame != Time.frameCount)
             return false;
 
         if (transform.parent != cached.ImmediateParent)

@@ -45,6 +45,9 @@ public static class DownloadRequestMonitor
         if (harmony == null)
             return;
 
+        if (_config != null && !_config.EnableDownloadMonitor.Value)
+            return;
+
         EnsureDownloadAssembliesLoaded();
 
         // 1. Addressables / ResourceManager internal ID transformation (captures logical PrimaryKey -> remote bundle URL)

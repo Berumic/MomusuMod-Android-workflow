@@ -96,6 +96,17 @@ try
     Check(UiHierarchyClassifier.GetHierarchyPath(detachedText) == "UICanvas/Window/Content/Item/Text" &&
           UiHierarchyClassifier.IsUnderUiCanvas(detachedText),
         "Root parenting invalidates nested paths even when the tracked Content child stays in place");
+    var battleCanvas = new UnityEngine.Transform { name = "BattleCanvas" };
+    var battleDamage = new UnityEngine.Transform { name = "DamageText", parent = battleCanvas };
+    UnityEngine.Time.frameCount = 1;
+    Check(UiHierarchyClassifier.GetHierarchyPath(battleDamage) == "BattleCanvas/DamageText" &&
+          !UiHierarchyClassifier.IsUnderUiCanvas(battleDamage) &&
+          (UiHierarchyClassifier.GetFlags(battleDamage) & UiPathFlags.HasCanvasAncestor) != 0,
+        "Mounted non-UICanvas battle hierarchy is classified with HasCanvasAncestor");
+    UnityEngine.Time.frameCount = 2;
+    battleCanvas.name = "MutatedIfUncached";
+    Check(UiHierarchyClassifier.GetHierarchyPath(battleDamage) == "BattleCanvas/DamageText",
+        "Mounted non-UICanvas battle hierarchy keeps cached path across frames");
     var internalLayer = new UnityEngine.GameObject { name = "Underlay" };
     var internalComponent = new UnityEngine.UI.Image { transform = internalLayer.transform };
     UiHierarchyClassifier.RegisterInternalLayer(internalLayer, internalComponent);
@@ -113,8 +124,9 @@ try
     Check(config.TranslationAssetUpdateBaseUrl.Value.EndsWith("/assets/android"), "Android font update channel");
     Check(!config.EnableUiSnapshotHotkey.Value && !config.EnableSubSkillScanHotkey.Value, "Desktop diagnostics disabled by default");
     Check(config.EnableUiPendingBudget.Value && config.UiMaxProcessPerFrame.Value == 6 &&
-          config.UiMaxBatchMilliseconds.Value == 15 && config.UiUnderlayIntervalFrames.Value == 3,
-        "Android UI performance budget keeps typed numeric settings");
+          config.UiMaxBatchMilliseconds.Value == 15 && config.UiUnderlayIntervalFrames.Value == 3 &&
+          !config.EnableSiblingUnderlayLayer.Value,
+        "Android UI performance budget keeps typed numeric settings and disables sibling underlay objects by default");
     config.Language.Value = "zh_Hans";
     config.UiTextOutlineWidth.Value = 0.42f;
     config.UiTextFaceDilate.Value = 0.2f;
@@ -519,6 +531,7 @@ try
         called.DeclaringType.FullName == "Il2CppUtage.TextData" && called.Name == ".ctor"), "Parser callback cannot recursively construct TextData");
     Check(!methodsCalled.Any(m => m.DeclaringType.FullName == "UnityEngine.Material" && (m.Name == "IsKeywordEnabled" || m.Name == "set_globalIlluminationFlags")), "Built Android DLL avoids stripped material APIs in every style path");
     Check(!methodsCalled.Any(m => m.DeclaringType.FullName == "UnityEngine.Object" && m.Name == "FindObjectsByType"), "Built Android scanner avoids stripped discovery API");
+    Check(!methodsCalled.Any(m => m.DeclaringType.FullName == "UnityEngine.Canvas" && m.Name == "add_willRenderCanvases"), "Built Android scanner avoids mutating UI inside Canvas.willRenderCanvases");
     using var unity = AssemblyDefinition.ReadAssembly(Path.Combine(workspace, "Interop", "UnityEngine.CoreModule.dll"));
     var nativeMaterial = unity.MainModule.Types.Single(t => t.FullName == "UnityEngine.Material");
     var keywordGetter = nativeMaterial.Methods.Single(m => m.Name == "get_shaderKeywords");

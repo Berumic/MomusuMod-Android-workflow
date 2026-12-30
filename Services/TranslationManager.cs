@@ -47,8 +47,10 @@ public sealed class TranslationManager
     private readonly List<SceneTemplate> _subSkillSceneTemplates = new();
     private readonly List<ExTemplate> _nameExTemplates = new();
     private readonly List<NumberTemplate> _uiNumberTemplates = new();
+    private readonly NumberTemplateIndex _uiNumberTemplateIndex = new();
     private readonly List<ExTemplate> _uiExTemplates = new();
     private readonly List<NumberTemplate> _subSkillNumberTemplates = new();
+    private readonly NumberTemplateIndex _subSkillNumberTemplateIndex = new();
     private readonly List<ExTemplate> _subSkillExTemplates = new();
     private readonly Dictionary<char, List<KeyValuePair<string, string>>> _subSkillFragmentIndex = new();
     private readonly HashSet<string> _knownTranslationValues = new(StringComparer.Ordinal);
@@ -146,6 +148,7 @@ public sealed class TranslationManager
         _uiPathTables.Clear();
         _uiPathTablesByLeaf.Clear();
         _uiNumberTemplates.Clear();
+        _uiNumberTemplateIndex.Clear();
         _uiExTemplates.Clear();
         _uiSceneTemplates.Clear();
         _knownTranslationValues.Clear();
@@ -229,6 +232,7 @@ public sealed class TranslationManager
         }
         _uiSceneTemplates.Sort((left, right) => right.SourceLength.CompareTo(left.SourceLength));
         SortNumberTemplates(_uiNumberTemplates);
+        _uiNumberTemplateIndex.Rebuild(_uiNumberTemplates);
         SortExTemplates(_uiExTemplates);
         _uiPathTables.Sort((left, right) => right.Path.Length.CompareTo(left.Path.Length));
         foreach (var pathTable in _uiPathTables)
@@ -246,6 +250,7 @@ public sealed class TranslationManager
         _subSkillsStripped.Clear();
         _subSkillRomanStems.Clear();
         _subSkillNumberTemplates.Clear();
+        _subSkillNumberTemplateIndex.Clear();
         _subSkillExTemplates.Clear();
         _subSkillSceneTemplates.Clear();
         _subSkillFragmentIndex.Clear();
@@ -278,6 +283,7 @@ public sealed class TranslationManager
         }
         _subSkillSceneTemplates.Sort((left, right) => right.SourceLength.CompareTo(left.SourceLength));
         SortNumberTemplates(_subSkillNumberTemplates);
+        _subSkillNumberTemplateIndex.Rebuild(_subSkillNumberTemplates);
         SortExTemplates(_subSkillExTemplates);
         SortFragmentIndex(_subSkillFragmentIndex);
 
@@ -2257,6 +2263,8 @@ public sealed class TranslationManager
 
         public string Source { get; }
         public int SourceLength { get; }
+        public string RequiredPrefix => _requiredPrefix;
+        public string RequiredSuffix => _requiredSuffix;
         public int LiteralLength { get; }
         public int WildcardCount { get; }
 
@@ -2460,6 +2468,8 @@ public sealed class TranslationManager
         }
 
         public int SourceLength { get; }
+        public string RequiredPrefix => _requiredPrefix;
+        public string RequiredSuffix => _requiredSuffix;
 
         public bool TryTranslate(string source, out string translated)
         {
@@ -2843,11 +2853,113 @@ public sealed class TranslationManager
         return false;
     }
 
-    private static bool TryTranslateNumberTemplate(
+    private sealed class NumberTemplateIndex
+    {
+        private readonly Dictionary<char, List<NumberTemplate>> _byFirstChar = new();
+        private readonly Dictionary<char, List<NumberTemplate>> _byLastChar = new();
+        private readonly List<NumberTemplate> _wildcard = new();
+
+        public void Clear()
+        {
+            _byFirstChar.Clear();
+            _byLastChar.Clear();
+            _wildcard.Clear();
+        }
+
+        public void Rebuild(List<NumberTemplate> sortedTemplates)
+        {
+            Clear();
+            for (var i = 0; i < sortedTemplates.Count; i++)
+            {
+                var template = sortedTemplates[i];
+                var prefix = template.RequiredPrefix;
+                var suffix = template.RequiredSuffix;
+                if (!string.IsNullOrEmpty(prefix))
+                {
+                    var key = prefix[0];
+                    if (!_byFirstChar.TryGetValue(key, out var list))
+                    {
+                        list = new List<NumberTemplate>();
+                        _byFirstChar[key] = list;
+                    }
+                    list.Add(template);
+                }
+                else if (!string.IsNullOrEmpty(suffix))
+                {
+                    var key = suffix[^1];
+                    if (!_byLastChar.TryGetValue(key, out var list))
+                    {
+                        list = new List<NumberTemplate>();
+                        _byLastChar[key] = list;
+                    }
+                    list.Add(template);
+                }
+                else
+                {
+                    _wildcard.Add(template);
+                }
+            }
+        }
+
+        public bool TryTranslate(string source, out string translated)
+        {
+            if (string.IsNullOrEmpty(source) || !ContainsDigitOrFormatPlaceholder(source))
+            {
+                translated = source;
+                return false;
+            }
+
+            _byFirstChar.TryGetValue(source[0], out var firstList);
+            _byLastChar.TryGetValue(source[^1], out var lastList);
+            var wildList = _wildcard.Count > 0 ? _wildcard : null;
+
+            int iFirst = 0, iLast = 0, iWild = 0;
+            int nFirst = firstList?.Count ?? 0;
+            int nLast = lastList?.Count ?? 0;
+            int nWild = wildList?.Count ?? 0;
+
+            // 3-way merge over already-sorted descending lists preserves exact SourceLength priority.
+            while (iFirst < nFirst || iLast < nLast || iWild < nWild)
+            {
+                var bestLen = -1;
+                var pick = -1;
+                if (iFirst < nFirst && firstList[iFirst].SourceLength > bestLen)
+                {
+                    bestLen = firstList[iFirst].SourceLength;
+                    pick = 0;
+                }
+                if (iLast < nLast && lastList[iLast].SourceLength > bestLen)
+                {
+                    bestLen = lastList[iLast].SourceLength;
+                    pick = 1;
+                }
+                if (iWild < nWild && wildList[iWild].SourceLength > bestLen)
+                {
+                    pick = 2;
+                }
+
+                var candidate = pick == 0
+                    ? firstList[iFirst++]
+                    : pick == 1 ? lastList[iLast++] : wildList[iWild++];
+                if (candidate.TryTranslate(source, out translated))
+                    return true;
+            }
+
+            translated = source;
+            return false;
+        }
+    }
+
+    private bool TryTranslateNumberTemplate(
         string source,
         IEnumerable<NumberTemplate> templates,
         out string translated)
     {
+        if (ReferenceEquals(templates, _uiNumberTemplates))
+            return _uiNumberTemplateIndex.TryTranslate(source, out translated);
+        if (ReferenceEquals(templates, _subSkillNumberTemplates))
+            return _subSkillNumberTemplateIndex.TryTranslate(source, out translated);
+
         if (!ContainsDigitOrFormatPlaceholder(source))
         {
             translated = source;

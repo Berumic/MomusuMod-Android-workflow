@@ -33,12 +33,17 @@ public static class PatchManager
     private static readonly Dictionary<int, string> AppliedTextValues = new();
     private static readonly Dictionary<int, (string Source, string NormalizedPath, string Translated, bool IsTranslated)> SlotBindingCache = new(1024);
     private static readonly Dictionary<string, string> PreParsedStoryTranslations = new(StringComparer.Ordinal);
+    private static readonly HashSet<int> NonUguiTmpIds = new();
+    private static readonly HashSet<int> ConfirmedUguiTmpIds = new();
+    private static int _hookErrorCount;
 
     public static void ClearSlotBindingCache()
     {
         AppliedTextValues.Clear();
         SlotBindingCache.Clear();
         PreParsedStoryTranslations.Clear();
+        NonUguiTmpIds.Clear();
+        ConfirmedUguiTmpIds.Clear();
         DownloadRequestMonitor.Reset();
     }
 
@@ -97,7 +102,9 @@ public static class PatchManager
             }, contextOnly: true);
         }
 
-        DownloadRequestMonitor.Install(_harmony, _config, pluginRoot);
+        if (_config == null || _config.EnableDownloadMonitor.Value)
+            DownloadRequestMonitor.Install(_harmony, _config, pluginRoot);
+        MosaicSuppressor.InstallHooks(_harmony);
         DeclaredMethodsCache.Clear();
         Plugin.Log.LogInfo($"Installed {PatchedMethods.Count} runtime patches");
     }
@@ -583,95 +590,157 @@ public static class PatchManager
 
         public static void OnHierarchyChanged(object __instance)
         {
-            if (UiStyleManager.IsApplying || TmpFontInstaller.IsApplying || UiCanvasTranslationScanner.IsApplying(__instance))
-                return;
-            if (UiHierarchyClassifier.IsUiTextSoftOutlineLayer(__instance))
-                return;
-            if (__instance is UnityEngine.Component component && component != null && component.transform != null)
+            try
             {
-                UiHierarchyClassifier.InvalidateTransform(component.transform);
-                SlotBindingCache.Remove(component.GetInstanceID());
+                if (UiStyleManager.IsApplying || TmpFontInstaller.IsApplying || UiCanvasTranslationScanner.IsApplying(__instance))
+                    return;
+                if (UiHierarchyClassifier.IsUiTextSoftOutlineLayer(__instance))
+                    return;
+                if (__instance is UnityEngine.Component component && component != null && component.transform != null)
+                {
+                    UiHierarchyClassifier.InvalidateTransform(component.transform);
+                    var id = component.GetInstanceID();
+                    SlotBindingCache.Remove(id);
+                    if (component is TMPro.TMP_Text tmpText && !IsUguiTmpText(tmpText, id))
+                        return;
+                }
+                UiCanvasTranslationScanner.QueueActivationRefresh(__instance);
             }
-            UiCanvasTranslationScanner.QueueActivationRefresh(__instance);
+            catch (Exception ex) { LogHookError("OnHierarchyChanged", ex); }
         }
 
         public static void OnCanvasHierarchyChanged(object __instance)
         {
-            if (UiStyleManager.IsApplying || TmpFontInstaller.IsApplying)
-                return;
-            if (__instance is not TMPro.TMP_Text tmpText || ReferenceEquals(tmpText, null))
-                return;
-            var instanceId = tmpText.GetInstanceID();
-            if (UiHierarchyClassifier.IsKnownInternalLayerId(instanceId) ||
-                UiCanvasTranslationScanner.IsApplyingId(instanceId))
-                return;
-            if (tmpText.gameObject == null || !tmpText.gameObject.activeInHierarchy)
-                return;
-            SlotBindingCache.Remove(instanceId);
-            UiStyleManager.MarkUnderlayDirty(instanceId);
-            UiCanvasTranslationScanner.QueueActivationRefreshById(instanceId, tmpText);
+            try
+            {
+                if (UiStyleManager.IsApplying || TmpFontInstaller.IsApplying)
+                    return;
+                if (__instance is not TMPro.TMP_Text tmpText || tmpText == null)
+                    return;
+                var instanceId = tmpText.GetInstanceID();
+                if (UiHierarchyClassifier.IsKnownInternalLayerId(instanceId) ||
+                    UiCanvasTranslationScanner.IsApplyingId(instanceId))
+                    return;
+                if (tmpText.gameObject == null || !tmpText.gameObject.activeInHierarchy)
+                    return;
+                if (!IsUguiTmpText(tmpText, instanceId))
+                    return;
+                // Skip non-UICanvas TMP texts (e.g. battle damage / HUD Canvas) on enable.
+                var flags = UiHierarchyClassifier.GetFlags(tmpText);
+                if ((flags & UiPathFlags.UnderUiCanvas) == 0 && (flags & UiPathFlags.HasCanvasAncestor) != 0)
+                    return;
+                SlotBindingCache.Remove(instanceId);
+                UiStyleManager.MarkUnderlayDirty(instanceId);
+                UiCanvasTranslationScanner.QueueActivationRefreshById(instanceId, tmpText);
+            }
+            catch (Exception ex) { LogHookError("OnCanvasHierarchyChanged", ex); }
         }
 
-        public static void ApplyButtonState(object __instance) =>
-            UiStyleManager.NotifySelectableStateChanged(__instance);
+        public static void ApplyButtonState(object __instance)
+        {
+            try { UiStyleManager.NotifySelectableStateChanged(__instance); }
+            catch (Exception ex) { LogHookError("ApplyButtonState", ex); }
+        }
 
         public static void ApplyFont(object __instance)
         {
-            if (UiStyleManager.IsApplying || TmpFontInstaller.IsApplying || UiCanvasTranslationScanner.IsApplying(__instance))
-                return;
-            if (UiHierarchyClassifier.IsUiTextSoftOutlineLayer(__instance)) return;
-            if (__instance is TMPro.TMP_Text tmpText && tmpText != null)
+            try
             {
-                UiStyleManager.InvalidateInstanceStyle(tmpText);
-                UiCanvasTranslationScanner.QueueActivationRefresh(tmpText);
-                return;
+                if (UiStyleManager.IsApplying || TmpFontInstaller.IsApplying || UiCanvasTranslationScanner.IsApplying(__instance))
+                    return;
+                if (UiHierarchyClassifier.IsUiTextSoftOutlineLayer(__instance)) return;
+                if (__instance is TMPro.TMP_Text tmpText && tmpText != null)
+                {
+                    var id = tmpText.GetInstanceID();
+                    if (!IsUguiTmpText(tmpText, id))
+                        return;
+                    var flags = UiHierarchyClassifier.GetFlags(tmpText);
+                    if ((flags & UiPathFlags.UnderUiCanvas) == 0 && (flags & UiPathFlags.HasCanvasAncestor) != 0)
+                        return;
+                    UiStyleManager.InvalidateInstanceStyle(tmpText);
+                    UiCanvasTranslationScanner.QueueActivationRefresh(tmpText);
+                    return;
+                }
+                TmpFontInstaller.ApplyToCurrentText(__instance);
+                TmpFontInstaller.ApplyConfiguredUiStyle(__instance);
             }
-            TmpFontInstaller.ApplyToCurrentText(__instance);
-            TmpFontInstaller.ApplyConfiguredUiStyle(__instance);
+            catch (Exception ex) { LogHookError("ApplyFont", ex); }
         }
 
         public static void QueueUiRefresh(object __instance)
         {
-            if (UiStyleManager.IsApplying || TmpFontInstaller.IsApplying || UiCanvasTranslationScanner.IsApplying(__instance))
-                return;
-            if (UiHierarchyClassifier.IsUiTextSoftOutlineLayer(__instance)) return;
-            if (__instance is TMPro.TMP_Text tmpText && tmpText != null)
+            try
             {
-                UiStyleManager.InvalidateInstanceStyle(tmpText);
-                UiCanvasTranslationScanner.QueueActivationRefresh(tmpText);
-                return;
+                if (UiStyleManager.IsApplying || TmpFontInstaller.IsApplying || UiCanvasTranslationScanner.IsApplying(__instance))
+                    return;
+                if (UiHierarchyClassifier.IsUiTextSoftOutlineLayer(__instance)) return;
+                if (__instance is TMPro.TMP_Text tmpText && tmpText != null)
+                {
+                    var id = tmpText.GetInstanceID();
+                    if (!IsUguiTmpText(tmpText, id))
+                        return;
+                    var flags = UiHierarchyClassifier.GetFlags(tmpText);
+                    if ((flags & UiPathFlags.UnderUiCanvas) == 0 && (flags & UiPathFlags.HasCanvasAncestor) != 0)
+                        return;
+                    UiStyleManager.InvalidateInstanceStyle(tmpText);
+                    UiCanvasTranslationScanner.QueueActivationRefresh(tmpText);
+                    return;
+                }
+                UiCanvasTranslationScanner.QueueImmediateRefresh(__instance);
             }
-            UiCanvasTranslationScanner.QueueImmediateRefresh(__instance);
+            catch (Exception ex) { LogHookError("QueueUiRefresh", ex); }
         }
 
         public static void QueueUiActivationRefresh(object __instance)
         {
-            if (UiStyleManager.IsApplying || TmpFontInstaller.IsApplying || UiCanvasTranslationScanner.IsApplying(__instance))
-                return;
-            if (UiHierarchyClassifier.IsUiTextSoftOutlineLayer(__instance)) return;
-            if (__instance is TMPro.TMP_Text tmpText && tmpText != null)
+            try
             {
-                if (tmpText.gameObject == null || !tmpText.gameObject.activeInHierarchy)
+                if (UiStyleManager.IsApplying || TmpFontInstaller.IsApplying || UiCanvasTranslationScanner.IsApplying(__instance))
                     return;
-                UiStyleManager.MarkUnderlayDirty(tmpText.GetInstanceID());
+                if (UiHierarchyClassifier.IsUiTextSoftOutlineLayer(__instance)) return;
+                if (__instance is TMPro.TMP_Text tmpText && tmpText != null)
+                {
+                    if (tmpText.gameObject == null || !tmpText.gameObject.activeInHierarchy)
+                        return;
+                    var id = tmpText.GetInstanceID();
+                    if (!IsUguiTmpText(tmpText, id))
+                        return;
+                    var flags = UiHierarchyClassifier.GetFlags(tmpText);
+                    if ((flags & UiPathFlags.UnderUiCanvas) == 0 && (flags & UiPathFlags.HasCanvasAncestor) != 0)
+                        return;
+                    UiStyleManager.MarkUnderlayDirty(id);
+                }
+                UiCanvasTranslationScanner.QueueActivationRefresh(__instance);
             }
-            UiCanvasTranslationScanner.QueueActivationRefresh(__instance);
+            catch (Exception ex) { LogHookError("QueueUiActivationRefresh", ex); }
         }
 
         public static void OnFormattedSetText(object __instance, string __0)
         {
-            if (UiStyleManager.IsApplying || TmpFontInstaller.IsApplying || UiCanvasTranslationScanner.IsApplying(__instance))
-                return;
-            if (string.IsNullOrEmpty(__0) || __0.IndexOf('{') < 0)
-                return;
-            if (__instance is TMPro.TMP_Text tmpText && tmpText != null)
-                UiCanvasTranslationScanner.QueueActivationRefresh(tmpText);
+            try
+            {
+                if (UiStyleManager.IsApplying || TmpFontInstaller.IsApplying || UiCanvasTranslationScanner.IsApplying(__instance))
+                    return;
+                if (string.IsNullOrEmpty(__0) || __0.IndexOf('{') < 0)
+                    return;
+                if (__instance is TMPro.TMP_Text tmpText && tmpText != null &&
+                    IsUguiTmpText(tmpText, tmpText.GetInstanceID()))
+                    UiCanvasTranslationScanner.QueueActivationRefresh(tmpText);
+            }
+            catch (Exception ex) { LogHookError("OnFormattedSetText", ex); }
         }
 
-        public static void ApplyLegacyFont(object __instance) => TmpFontInstaller.ApplyToLegacyText(__instance);
+        public static void ApplyLegacyFont(object __instance)
+        {
+            try { TmpFontInstaller.ApplyToLegacyText(__instance); }
+            catch (Exception ex) { LogHookError("ApplyLegacyFont", ex); }
+        }
 
-        public static void ApplySubSkillCardFont(object __instance) =>
-            TmpFontInstaller.ApplyToSubSkillCard(__instance);
+        public static void ApplySubSkillCardFont(object __instance)
+        {
+            try { TmpFontInstaller.ApplyToSubSkillCard(__instance); }
+            catch (Exception ex) { LogHookError("ApplySubSkillCardFont", ex); }
+        }
 
         public static void TranslateString(object __instance, ref string __0)
         {
@@ -679,12 +748,15 @@ public static class PatchManager
             var previous = DeferringTmpPresentation;
             DeferringTmpPresentation = __instance is TMPro.TMP_Text;
             try { TranslateStringCore(__instance, ref __0); }
+            catch (Exception ex) { LogHookError("TranslateString", ex); }
             finally { DeferringTmpPresentation = previous; }
         }
 
         private static void TranslateStringCore(object __instance, ref string __0)
         {
             if (_config == null || !_config.Enabled.Value)
+                return;
+            if (__instance is UnityEngine.Object unityObj && unityObj == null)
                 return;
 
             var instanceId = GetInstanceId(__instance);
@@ -742,22 +814,37 @@ public static class PatchManager
             }
 
             var isTmpText = tmpInstance != null;
-            if (isTmpText &&
-                !_translations.CanPossiblyNeedTranslation(__0) &&
-                !_translations.IsKnownTranslationValue(__0) &&
-                !TmpFontInstaller.IsTrackedTranslatedComponent(instanceId))
+            if (isTmpText)
             {
-                if (instanceId != 0)
+                // Skip 3D world-space TextMeshPro (e.g. battle floating damage numbers) immediately.
+                if (instanceId != 0 && !IsUguiTmpText(tmpInstance, instanceId))
+                    return;
+
+                // Fast-path pure numeric/symbol strings (damage numbers, HP, timers, cost)
+                // without touching translation dictionaries or IL2CPP transform hierarchies.
+                if (IsPureNumericOrSymbol(__0) && !TmpFontInstaller.IsTrackedTranslatedComponent(instanceId))
+                    return;
+
+                if (!_translations.CanPossiblyNeedTranslation(__0) &&
+                    !_translations.IsKnownTranslationValue(__0) &&
+                    !TmpFontInstaller.IsTrackedTranslatedComponent(instanceId))
                 {
-                    AppliedTextValues.Remove(instanceId);
-                    SlotBindingCache.Remove(instanceId);
-                    UiCanvasTranslationScanner.CancelPendingRefresh(instanceId);
+                    if (instanceId != 0)
+                    {
+                        AppliedTextValues.Remove(instanceId);
+                        SlotBindingCache.Remove(instanceId);
+                        UiCanvasTranslationScanner.CancelPendingRefresh(instanceId);
+                    }
+                    return;
                 }
-                return;
             }
 
             var path = UiHierarchyClassifier.GetHierarchyPathAndFlags(__instance, out var normalizedPath, out var flags);
             var isUnderUiCanvas = (flags & UiPathFlags.UnderUiCanvas) != 0;
+
+            // Already mounted under a non-UICanvas root (e.g. Battle Canvas) -> never translate or enqueue.
+            if (isTmpText && !isUnderUiCanvas && (flags & UiPathFlags.HasCanvasAncestor) != 0)
+                return;
 
             if (instanceId != 0 &&
                 isUnderUiCanvas &&
@@ -823,7 +910,7 @@ public static class PatchManager
                 TmpFontInstaller.RestoreTranslatedSubSkillText(__instance);
             }
 
-            if (isTmpText)
+            if (isTmpText && (isUnderUiCanvas || (flags & UiPathFlags.HasCanvasAncestor) == 0))
             {
                 UiCanvasTranslationScanner.QueueActivationRefreshById(instanceId, tmpInstance);
             }
@@ -956,6 +1043,68 @@ public static class PatchManager
         argument = translated;
     }
 
+    private static bool IsUguiTmpText(TMPro.TMP_Text tmpText, int instanceId)
+    {
+        if (tmpText == null)
+            return false;
+        if (instanceId != 0)
+        {
+            if (ConfirmedUguiTmpIds.Contains(instanceId))
+                return true;
+            if (NonUguiTmpIds.Contains(instanceId))
+                return false;
+        }
+
+        bool isUgui;
+#if ANDROID
+        isUgui = tmpText is TMPro.TextMeshProUGUI || tmpText.TryCast<TMPro.TextMeshProUGUI>() != null;
+#else
+        isUgui = tmpText is TMPro.TextMeshProUGUI || tmpText.TryCast<TMPro.TextMeshProUGUI>() != null;
+#endif
+        if (instanceId != 0)
+        {
+            if (isUgui)
+            {
+                if (ConfirmedUguiTmpIds.Count >= MaxAppliedValuesCapacity)
+                    ConfirmedUguiTmpIds.Clear();
+                ConfirmedUguiTmpIds.Add(instanceId);
+            }
+            else
+            {
+                if (NonUguiTmpIds.Count >= MaxAppliedValuesCapacity)
+                    NonUguiTmpIds.Clear();
+                NonUguiTmpIds.Add(instanceId);
+            }
+        }
+        return isUgui;
+    }
+
+    private static bool IsPureNumericOrSymbol(string value)
+    {
+        if (string.IsNullOrEmpty(value))
+            return true;
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            if ((c >= '0' && c <= '9') ||
+                c == ' ' || c == '+' || c == '-' || c == '.' || c == ',' ||
+                c == '/' || c == ':' || c == '%' || c == '!' || c == '(' ||
+                c == ')' || c == '[' || c == ']' || c == '~' || c == 'x' ||
+                c == 'X' || c == '×' || c == '＋' || c == '－' || c == '％')
+                continue;
+            return false;
+        }
+        return true;
+    }
+
+    private static void LogHookError(string hookName, Exception ex)
+    {
+        if (_hookErrorCount >= 16)
+            return;
+        _hookErrorCount++;
+        Plugin.Log?.LogWarning($"PatchManager.{hookName} suppressed exception ({_hookErrorCount}/16): {ex.Message}");
+    }
+
     private static int GetInstanceId(object instance) =>
-        instance is UnityEngine.Object unityObject ? unityObject.GetInstanceID() : 0;
+        instance is UnityEngine.Object unityObject && unityObject != null ? unityObject.GetInstanceID() : 0;
 }

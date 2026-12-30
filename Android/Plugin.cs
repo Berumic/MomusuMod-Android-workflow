@@ -7,7 +7,7 @@ using MonsterMusumeTDMod.Patches;
 using MonsterMusumeTDMod.Services;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(MonsterMusumeTDMod.Core.Plugin), "MonsterMusumeTDMod.Android", "0.1.137", "MonsterMusumeTDMod")]
+[assembly: MelonInfo(typeof(MonsterMusumeTDMod.Core.Plugin), "MonsterMusumeTDMod.Android", "0.1.138", "MonsterMusumeTDMod")]
 
 namespace MonsterMusumeTDMod.Core;
 
@@ -18,7 +18,7 @@ public sealed class AndroidLog
     public void LogInfo(object message) => _logger.Msg(message);
     public void LogWarning(object message) => _logger.Warning(message);
     public void LogError(object message) => _logger.Error(message);
-    public void LogDebug(object message) => _logger.Msg(message);
+    public void LogDebug(object message) { }
 }
 
 public sealed class Plugin : MelonMod
@@ -40,7 +40,8 @@ public sealed class Plugin : MelonMod
             $"UI performance budget: enabled={Settings.EnableUiPendingBudget.Value}, " +
             $"max={Settings.UiMaxProcessPerFrame.Value}/frame, " +
             $"batch={Settings.UiMaxBatchMilliseconds.Value}ms, " +
-            $"underlayInterval={Settings.UiUnderlayIntervalFrames.Value}");
+            $"underlayInterval={Settings.UiUnderlayIntervalFrames.Value}, " +
+            $"siblingUnderlay={Settings.EnableSiblingUnderlayLayer.Value}");
         TranslationUpdateController.ApplyPendingAssetUpdate(AndroidPaths.PluginPath);
         Translations = new TranslationManager(AndroidPaths.PluginPath, Settings);
         Translations.LoadStatic();
@@ -63,9 +64,6 @@ public sealed class Plugin : MelonMod
         Add<StoryLegacyFontReplacer>();
         Add<UiCanvasTranslationScanner>();
         Add<TranslationUpdateController>();
-        Add<UiSnapshotDumper>();
-        Add<SubSkillOverviewScanner>();
-        Add<TranslationReloadHotkey>();
         Log.LogInfo("Android translation components initialized");
     }
 
