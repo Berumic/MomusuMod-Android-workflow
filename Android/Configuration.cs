@@ -15,6 +15,10 @@ public sealed class ConfigEntry<T>
 public sealed class ConfigFile
 {
     private const string FaceDilateMigrationKey = "Internal.UiFaceDilateDefaultsVersion";
+    private const string LegacyTranslationBaseUrl =
+        "https://raw.githubusercontent.com/Berumic/MonsterMusumeTDChineseTranslation/main/translations";
+    private const string CurrentTranslationBaseUrl =
+        "https://raw.githubusercontent.com/yu6096516-arch/momusu-zh/main/translations";
     private readonly string _path;
     private Dictionary<string, JsonElement> _values = new();
     private readonly Dictionary<string, Action<JsonElement>> _readers = new();
@@ -54,6 +58,7 @@ public sealed class ConfigFile
             if (values == null)
                 throw new InvalidDataException("Configuration must be a JSON object");
             MigrateFaceDilateDefault(values);
+            MigrateLegacyTranslationBaseUrl(values);
             _values = values;
             foreach (var pair in _values)
                 ReadEntry(pair.Key, pair.Value);
@@ -88,6 +93,18 @@ public sealed class ConfigFile
             Core.Plugin.Log?.LogInfo("Migrated legacy UiTextFaceDilate: 0.2 -> 0.35");
         }
         values[FaceDilateMigrationKey] = JsonSerializer.SerializeToElement(1);
+    }
+
+    private static void MigrateLegacyTranslationBaseUrl(Dictionary<string, JsonElement> values)
+    {
+        const string key = "Translation.Update.BaseUrl";
+        if (values.TryGetValue(key, out var value) &&
+            value.ValueKind == JsonValueKind.String &&
+            string.Equals(value.GetString()?.Trim().TrimEnd('/'), LegacyTranslationBaseUrl, StringComparison.OrdinalIgnoreCase))
+        {
+            values[key] = JsonSerializer.SerializeToElement(CurrentTranslationBaseUrl);
+            Core.Plugin.Log?.LogInfo("Migrated legacy Translation.Update.BaseUrl to yu6096516-arch/momusu-zh");
+        }
     }
 
     public void Save()

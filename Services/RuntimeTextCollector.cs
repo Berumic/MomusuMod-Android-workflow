@@ -152,7 +152,7 @@ public sealed class RuntimeTextCollector
         {
             if (text != null && text.gameObject != null && text.gameObject.activeInHierarchy &&
                 UiHierarchyClassifier.IsCompleteSubSkillHierarchy(UiHierarchyClassifier.GetHierarchyPath(text, 12)))
-                Observe(text, text.text);
+                Observe(text, TmpTextUtility.ReadText(text));
         }
 
         foreach (var text in Resources.FindObjectsOfTypeAll<Text>())
@@ -213,7 +213,7 @@ public sealed class RuntimeTextCollector
                     resolveCategory,
                     "tmp",
                     text,
-                    text?.text);
+                    TmpTextUtility.ReadText(text));
             foreach (var subMesh in Resources.FindObjectsOfTypeAll<TMP_SubMeshUI>())
                 AddSubMeshSnapshotLine(lines, observed, subMesh);
             foreach (var text in Resources.FindObjectsOfTypeAll<Text>())
@@ -770,7 +770,7 @@ public sealed class RuntimeTextCollector
             return;
 
         var parentText = subMesh.GetComponentInParent<TMP_Text>();
-        var source = parentText?.text;
+        var source = TmpTextUtility.ReadText(parentText);
         if (!ContainsJapanese(source))
             return;
 

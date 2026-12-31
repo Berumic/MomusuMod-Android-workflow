@@ -42,7 +42,7 @@ public sealed class MosaicSuppressor : MonoBehaviour
         {
             var mosaicType = typeof(SpineMosaic);
             var postfix = new HarmonyMethod(typeof(MosaicSuppressor), nameof(OnSpineMosaicMethod));
-            foreach (var name in new[] { "Start", "SetCustomSlotMaterial", "SetMosaicScale", "SetMosaicLayer" })
+            foreach (var name in new[] { "Start", "SetCustomSlotMaterial", "SetMosaicLayer" })
             {
                 foreach (var method in AccessTools.GetDeclaredMethods(mosaicType))
                 {

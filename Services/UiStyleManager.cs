@@ -1001,7 +1001,7 @@ internal static class UiStyleManager
 
         var currentText = (_pendingTextOverride != null && text == _activePresentationText)
             ? _pendingTextOverride
-            : text.text;
+            : TmpTextUtility.ReadText(text);
         if (string.IsNullOrWhiteSpace(currentText))
             return false;
 
@@ -1158,7 +1158,7 @@ internal static class UiStyleManager
         var sizeDelta = sourceRect != null ? sourceRect.sizeDelta : Vector2.zero;
         var currentText = (_pendingTextOverride != null && source == _activePresentationText)
             ? _pendingTextOverride
-            : (source.text ?? string.Empty);
+            : (TmpTextUtility.ReadText(source) ?? string.Empty);
         var currentAlpha = source.color.a;
         var currentFontSize = source.fontSize;
         var targetFont = state.Font ?? source.font;
@@ -1280,7 +1280,7 @@ internal static class UiStyleManager
                                 currentText.IndexOf("</color", StringComparison.OrdinalIgnoreCase) >= 0
                 ? ColorTagRegex.Replace(currentText, string.Empty)
                 : currentText;
-            if (!string.Equals(underlayText.text, sanitizedText, StringComparison.Ordinal))
+            if (!string.Equals(TmpTextUtility.ReadText(underlayText), sanitizedText, StringComparison.Ordinal))
                 underlayText.text = sanitizedText;
 
             if (state.Material != null && underlayText.fontSharedMaterial != state.Material)

@@ -37,8 +37,9 @@ on:
       - 'ci/**'
       - '.github/workflows/build-mod-apk.yml'
   schedule:
-    # Daily 15:05 Asia/Shanghai (UTC+8)
-    - cron: '5 7 * * *'
+    # Daily 14:35 and 15:35 Asia/Shanghai (UTC+8)
+    - cron: '35 6 * * *'
+    - cron: '35 7 * * *'
   repository_dispatch:
     types: [mod-input-updated]
 

@@ -142,7 +142,7 @@ public static class TmpFontInstaller
     {
         if (text == null)
             return false;
-        var current = pendingText ?? text.text;
+        var current = pendingText ?? TmpTextUtility.ReadText(text);
         return IsCurrentlyTranslatedComponent(text, current) ||
                (Plugin.Translations != null && Plugin.Translations.IsKnownTranslationValue(current));
     }
@@ -237,7 +237,7 @@ public static class TmpFontInstaller
 
             if (UiTextSourceValues.TryGetValue(entry.Key, out var source) &&
                 !string.IsNullOrEmpty(source) &&
-                !string.Equals(text.text, source, StringComparison.Ordinal))
+                !string.Equals(TmpTextUtility.ReadText(text), source, StringComparison.Ordinal))
             {
                 text.text = source;
             }
@@ -326,7 +326,7 @@ public static class TmpFontInstaller
 
         if ((UiTextTranslatedValues.TryGetValue(instanceId, out var translated) ||
              SubSkillTranslatedValues.TryGetValue(instanceId, out translated)) &&
-            string.Equals(text.text, translated, StringComparison.Ordinal))
+            string.Equals(TmpTextUtility.ReadText(text), translated, StringComparison.Ordinal))
         {
             ApplyTo(text);
             if (UiHierarchyClassifier.ShouldUseSubSkillPresentation(text))
@@ -339,7 +339,7 @@ public static class TmpFontInstaller
         if (UiHierarchyClassifier.IsUnderUiCanvas(text) &&
             Plugin.Translations != null)
         {
-            var currentText = text.text;
+            var currentText = TmpTextUtility.ReadText(text);
             if (Plugin.Translations.IsKnownUiTextTranslationValue(currentText) ||
                 (Plugin.Settings?.TranslateSubSkills.Value == true &&
                  Plugin.Translations.IsKnownSubSkillTranslationValue(currentText)))
@@ -363,7 +363,7 @@ public static class TmpFontInstaller
     }
 
     public static void ApplyToVisibleSubSkillText(TMP_Text text) =>
-        ApplyToTranslatedUiText(text, text?.text);
+        ApplyToTranslatedUiText(text, TmpTextUtility.ReadText(text));
 
     /// <summary>
     /// Applies the Chinese TMP font only to the card just rebound by the
@@ -501,7 +501,7 @@ public static class TmpFontInstaller
             return;
         }
 
-        var candidateText = pendingText ?? text.text;
+        var candidateText = pendingText ?? TmpTextUtility.ReadText(text);
         // Never replace the font on untranslated Japanese text (containing non-ASCII characters not in alimama),
         // which would otherwise trigger expensive TMP fallback searches and TMP_SubMeshUI allocations.
         if (!Supports(candidateText))
@@ -561,7 +561,7 @@ public static class TmpFontInstaller
                 continue;
             }
 
-            if (!string.Equals(text.text, translated, StringComparison.Ordinal))
+            if (!string.Equals(TmpTextUtility.ReadText(text), translated, StringComparison.Ordinal))
                 text.text = translated;
             UiTextTranslatedValues[entry.Key] = translated;
             UiCanvasTranslationScanner.QueueActivationRefresh(text);
@@ -593,7 +593,7 @@ public static class TmpFontInstaller
             if (!processedIds.Add(instanceId) || UiHierarchyClassifier.IsUiTranslationExcluded(text))
                 continue;
 
-            var source = text.text;
+            var source = TmpTextUtility.ReadText(text);
             if (string.IsNullOrEmpty(source))
                 continue;
             if (!translations.TryTranslateUiText(source, UiHierarchyClassifier.GetHierarchyPath(text), out var translated))
@@ -693,7 +693,7 @@ public static class TmpFontInstaller
     {
         if (_loadedFont == null || component is not TMP_Text text)
             return;
-        ApplyToTranslatedUiText(text, text.text);
+        ApplyToTranslatedUiText(text, TmpTextUtility.ReadText(text));
     }
 
     /// <summary>Applies a loaded path style immediately after UI hierarchy events.</summary>
@@ -735,7 +735,7 @@ public static class TmpFontInstaller
             !UiHierarchyClassifier.IsUnitDetailFontOverride(text))
             return;
 
-        var currentText = pendingText ?? text.text;
+        var currentText = pendingText ?? TmpTextUtility.ReadText(text);
         var isTranslated = isTranslatedOverride ?? IsTextTranslated(text, currentText);
         if (!isTranslated && !Supports(currentText))
             return;
@@ -1128,7 +1128,7 @@ public static class TmpFontInstaller
             }
 
             var preparedContent = PrepareForTmp(content);
-            if (!string.Equals(text.text, preparedContent, StringComparison.Ordinal))
+            if (!string.Equals(TmpTextUtility.ReadText(text), preparedContent, StringComparison.Ordinal))
             {
                 text.text = preparedContent;
                 changed = true;
@@ -1651,18 +1651,19 @@ public static class TmpFontInstaller
         if (UiHierarchyClassifier.IsHomeDeckExSkillSlotName(text.transform) ||
             UiHierarchyClassifier.IsQuestDungeonSkillName(text.transform))
         {
-            if (Supports(text.text))
+            if (Supports(TmpTextUtility.ReadText(text)))
                 ApplyForcedTmpTextPresentation(text, useSubSkillPresentation: true);
             return;
         }
 
+        var currentText = TmpTextUtility.ReadText(text);
         if (!UiHierarchyClassifier.IsHomeDeckSubSkillName(text.transform) ||
             Plugin.Translations == null ||
-            (!Plugin.Translations.IsKnownSubSkillTranslationValue(text.text) &&
-             !Plugin.Translations.IsKnownUiTextTranslationValue(text.text)))
+            (!Plugin.Translations.IsKnownSubSkillTranslationValue(currentText) &&
+             !Plugin.Translations.IsKnownUiTextTranslationValue(currentText)))
             return;
 
-        ApplyToTranslatedUiText(text, text.text);
+        ApplyToTranslatedUiText(text, currentText);
     }
 
     private static float GetUiTextOutlineWidth() => Mathf.Clamp(

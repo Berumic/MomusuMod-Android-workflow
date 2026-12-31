@@ -134,7 +134,7 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
 
         PendingTextRefreshes.Remove(instanceId);
         scanner._unparentedRetryCounts.Remove(instanceId);
-        var currentText = text.text;
+        var currentText = TmpTextUtility.ReadText(text);
         if (string.IsNullOrEmpty(currentText))
             return;
 
@@ -352,7 +352,7 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
             if (PendingTextRefreshes.Contains(instanceId))
                 continue;
 
-            var currentText = text.text;
+            var currentText = TmpTextUtility.ReadText(text);
             if (string.IsNullOrEmpty(currentText))
                 continue;
 
@@ -418,7 +418,7 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
             return false;
 
         var instanceId = text.GetInstanceID();
-        var source = text.text;
+        var source = TmpTextUtility.ReadText(text);
         if (string.IsNullOrEmpty(source))
             return false;
 
@@ -499,7 +499,7 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
                 continue;
             }
 
-            var currentText = text.text;
+            var currentText = TmpTextUtility.ReadText(text);
             if (IsProcessingStateCurrent(text, instanceId, currentText))
             {
                 ReleaseUiBudget();
@@ -515,7 +515,7 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
             if (inWillRenderCanvases &&
                 (prevFontId != GetInstanceId(text.font) ||
                  prevMatId != GetInstanceId(text.fontSharedMaterial) ||
-                 !string.Equals(currentText, text.text, StringComparison.Ordinal)))
+                 !string.Equals(currentText, TmpTextUtility.ReadText(text), StringComparison.Ordinal)))
             {
                 text.UpdateMeshPadding();
                 text.SetAllDirty();
@@ -572,7 +572,7 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
                 continue;
             }
 
-            var currentText = text.text;
+            var currentText = TmpTextUtility.ReadText(text);
             if (string.IsNullOrEmpty(currentText))
             {
                 ReleaseUiBudget();
@@ -630,7 +630,7 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
             if (inWillRenderCanvases &&
                 (prevFontId != GetInstanceId(text.font) ||
                  prevMatId != GetInstanceId(text.fontSharedMaterial) ||
-                 !string.Equals(currentText, text.text, StringComparison.Ordinal)))
+                 !string.Equals(currentText, TmpTextUtility.ReadText(text), StringComparison.Ordinal)))
             {
                 text.UpdateMeshPadding();
                 text.SetAllDirty();
@@ -723,7 +723,7 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
             return false;
         }
 
-        currentText ??= text.text;
+        currentText ??= TmpTextUtility.ReadText(text);
         if (state.Version != _processingVersion ||
             !string.Equals(state.Text, currentText, StringComparison.Ordinal) ||
             state.FontId != GetInstanceId(text.font) ||
@@ -754,7 +754,7 @@ public sealed class UiCanvasTranslationScanner : MonoBehaviour
             return;
 
         _processedStates[text.GetInstanceID()] = new ProcessedTextState(
-            text.text,
+            TmpTextUtility.ReadText(text),
             UiHierarchyClassifier.GetHierarchyPath(text),
             GetInstanceId(text.font),
             GetInstanceId(text.fontSharedMaterial),

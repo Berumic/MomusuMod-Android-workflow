@@ -89,7 +89,7 @@ Run workflow 表单不支持上传文件，所以这里用 Release 附件作为 
 
 - 发布或编辑 `apk-*` Release：检查该输入并构建对应目标。
 - 向默认分支推送插件源码或构建配方（Android/Core/Services/Patches/ci/工作流）：检查每个游戏的最新输入。
-- 每天北京时间 15:05：从 DMM 直链下载 FANZA 原版，并检测 APK 和远端汉化清单更新。GitHub 定时执行可能延迟。
+- 每天北京时间 14:35 和 15:35：从 DMM 直链下载 FANZA 原版，并检测 APK 和远端汉化清单更新。GitHub 定时执行可能延迟。
 - 手动 Run workflow，或发送 `repository_dispatch` 的 `mod-input-updated` 事件。
 
 只替换 Release 附件不一定立即产生 Release 事件，定时检查会补上，也可手动运行。输出标签使用 `mod-*`，不会循环触发；构建成功后该 Mod Release 会被标记为仓库 Latest。GitHub 每个仓库只有一个 Latest 标记，多游戏目标时最后完成的构建会成为 Latest。没有上传原版时，自动检查会跳过。

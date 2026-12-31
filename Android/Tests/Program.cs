@@ -532,6 +532,21 @@ try
     Check(!methodsCalled.Any(m => m.DeclaringType.FullName == "UnityEngine.Material" && (m.Name == "IsKeywordEnabled" || m.Name == "set_globalIlluminationFlags")), "Built Android DLL avoids stripped material APIs in every style path");
     Check(!methodsCalled.Any(m => m.DeclaringType.FullName == "UnityEngine.Object" && m.Name == "FindObjectsByType"), "Built Android scanner avoids stripped discovery API");
     Check(!methodsCalled.Any(m => m.DeclaringType.FullName == "UnityEngine.Canvas" && m.Name == "add_willRenderCanvases"), "Built Android scanner avoids mutating UI inside Canvas.willRenderCanvases");
+    var rawTmpTextReads = AllTypes(mod.MainModule.Types)
+        .SelectMany(t => t.Methods.Where(m => m.HasBody && !(t.Name == "TmpTextUtility" && m.Name == "ReadText")))
+        .SelectMany(m => m.Body.Instructions.Select(i => i.Operand).OfType<MethodReference>())
+        .Where(mr => mr.DeclaringType.FullName == "Il2CppTMPro.TMP_Text" && mr.Name == "get_text")
+        .ToArray();
+    Check(rawTmpTextReads.Length == 0, "Built Android DLL routes every TMP_Text.text read through TmpTextUtility.ReadText");
+    var tmpReadHelper = mod.MainModule.Types.Single(t => t.Name == "TmpTextUtility").Methods.Single(m => m.Name == "ReadText");
+    var tmpReadCalls = tmpReadHelper.Body.Instructions.Select(i => i.Operand).OfType<MethodReference>().ToArray();
+    Check(tmpReadCalls.Any(m => m.Name == "get_m_IsTextBackingStringDirty") &&
+          tmpReadCalls.Any(m => m.Name == "set_m_text"), "TmpTextUtility.ReadText preserves dirty backing-array text into m_text");
+    var legacyConfigPath = Path.Combine(root, "legacy-config.json");
+    File.WriteAllText(legacyConfigPath, "{\"Translation.Update.BaseUrl\":\"https://raw.githubusercontent.com/Berumic/MonsterMusumeTDChineseTranslation/main/translations\"}");
+    var migratedConfig = new ModConfig(new ConfigFile(legacyConfigPath));
+    Check(migratedConfig.TranslationUpdateBaseUrl.Value == "https://raw.githubusercontent.com/yu6096516-arch/momusu-zh/main/translations",
+        "Legacy Berumic translation update URL migrates to current default");
     using var unity = AssemblyDefinition.ReadAssembly(Path.Combine(workspace, "Interop", "UnityEngine.CoreModule.dll"));
     var nativeMaterial = unity.MainModule.Types.Single(t => t.FullName == "UnityEngine.Material");
     var keywordGetter = nativeMaterial.Methods.Single(m => m.Name == "get_shaderKeywords");

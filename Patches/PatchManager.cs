@@ -191,6 +191,15 @@ public static class PatchManager
             {
                 if (parameters.Length == 0 || parameters[0].ParameterType != typeof(string))
                     continue;
+                // Follow AbyssMod's safe TMP hooking pattern: only patch set_text(string),
+                // SetText(string), and SetText(string, bool). Never hook SetText(string, float, ...)
+                // numeric formatting overloads, which pass floats in ARM64 SIMD registers (s0-s7)
+                // and can corrupt numeric UI values under IL2CPP Harmony detours.
+                if (typeName.StartsWith("TMPro.", StringComparison.Ordinal) &&
+                    string.Equals(method.Name, "SetText", StringComparison.Ordinal) &&
+                    (parameters.Length > 2 ||
+                     (parameters.Length == 2 && parameters[1].ParameterType != typeof(bool))))
+                    continue;
             }
 
             try
